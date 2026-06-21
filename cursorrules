@@ -1,0 +1,444 @@
+# ╔══════════════════════════════════════════════════════════════╗
+# ║              CrickEyePro — .cursorrules v1.3 (v6.5 metrics)    ║
+# ║   AI Cricket Batting Analytics · Full-Stack + ML Rules       ║
+# ╚══════════════════════════════════════════════════════════════╝
+
+## ── PROJECT IDENTITY ────────────────────────────────────────────
+# CrickEyePro is a real-time cricket batting analytics platform.
+# It uses YOLOv8 pose estimation + a custom Swin3D shot classifier
+# to analyse batting sessions via video. The stack is:
+#
+#   Frontend  : Vanilla JS (App.js, ReportModal.js, wagonWheel.js)
+#               + plain CSS (style.css) + HTML (index.html)
+#   Backend   : Node.js/Express (server.js, routes/, services/)
+#                  + Python/FastAPI (main.py, analyse_session.py)
+#   Database  : Supabase (Postgres + Auth + Storage)
+#   ML Models : crickeye_best.pth (Swin3D shot classifier)
+#               yolov8n-pose.pt   (YOLOv8 pose estimation)
+#   Realtime  : WebSocket (ws://localhost:8000/ws)
+
+## ── CRITICAL: NEVER TOUCH THESE ────────────────────────────────
+# - /assets/crickeye_best.pth       — shot classifier weights
+# - /assets/yolov8n-pose.pt         — pose model weights
+# - /assets/*.mp4                   — video files
+# - Any function signature in analyse_session.py unless asked
+# - run_pipeline() / run_pipeline_ws_sync() entry points
+# - Supabase schema (sessions table, RLS policies, storage bucket)
+#   unless you show the ALTER TABLE SQL first and wait for approval
+# - The WebSocket message protocol (type: stage/progress/shot/
+#   complete/analysis/error) — frontend depends on exact field names
+
+## ── FILE STRUCTURE (authoritative) ─────────────────────────────
+#
+# /assets/                    ← model weights + video files (READ ONLY)
+# /backend/
+#   /node_modules/            ← do not edit
+#   /routes/
+#     processSession.js       ← Express route handlers (one per resource)
+#   /services/
+#     supabaseAdmin.js        ← Supabase admin/service-role client
+#     yolo_runner.py          ← Python subprocess runner
+#     yoloRunner.js           ← JS wrapper that spawns Python
+#   .env                      ← ALL secrets live here, never hardcode
+#   main.py                   ← FastAPI app + /ws WebSocket + /upload
+#   server.js                 ← Express entry point (port 8080)
+#   package.json
+#   supabase_schema.sql       ← source of truth for DB schema
+# /components/
+#   ReportModal.js            ← self-contained report modal (IIFE)
+#   wagonWheel.js             ← canvas wagon wheel (IIFE)
+# /data/                      ← session_log.csv, session_report.json (output)
+# /uploads/                   ← temp video upload landing dir
+# analyse_session.py          ← ML pipeline entry point (root level)
+# App.js                      ← main frontend JS (v6.5)
+# index.html
+# style.css
+# requirements.txt
+# readme.md
+# cursorrules                 ← project + AI conventions (this file)
+
+## ── SESSION COMPARISON MODAL (feature: two sessions + monthly overlay) ──
+# UI lives in index.html (#sessionCompareModal), styles in style.css (.ce-modal--compare,
+# .compare-trend-card, .compare-month-insight, etc.), logic in App.js.
+#
+# Entry: header button #openSessionCompareBtn → openSessionCompareModal() →
+# refreshCompareSessionOptions().
+#
+# DOM (authoritative):
+#   #sessionCompareModal     — modal shell (.ce-modal--compare)
+#   #compareSessionA         — Session 1 (baseline), options = completed sessions w/ analysis
+#   #compareSessionB         — Session 2
+#   #compareThisMonthBtn     — "This month · all sessions" (count in label when enabled)
+#   #sessionCompareBody      — charts, banners, empty-state copy
+#
+# Data rules:
+#   - Comparison charts need per-shot replay rows: results.replay.shots (same source as
+#     ReportModal trend graphs). Confirmed shots use conf > 0.5 → getConfirmedTrendShotsFromResults().
+#   - If both sessions lack replay shots, UI shows best-shot fallback text (no SVG charts).
+#
+# Two-session compare:
+#   - getCompletedSessionsForCompare() — status completed + getSessionAnalysis(results), newest first
+#   - refreshCompareSessionOptions() — if 0 completed: empty message; if 1: both dropdowns same +
+#     "need at least two…"; if ≥2: options for both, default A = second-newest, B = newest (different IDs)
+#   - renderSessionComparison(a,b) — blocks same id; four dual charts via buildDualLineCompareGraph:
+#     speed (km/h), head_quality_score, symmetry_score, score — colors #06B6D4 vs #10B981
+#   - sessionCompareDisplayLabel(session, peerSessions) — date string; if multiple sessions share a
+#     calendar day, appends short time to disambiguate
+#
+# This month · all sessions:
+#   - getCompletedSessionsThisMonth(state.sessionsCache) — created_at within current calendar month (local)
+#   - updateCompareMonthButton() — disables button when < 2 month sessions; tooltip explains requirement
+#   - renderMonthSessionsComparison() — banner + buildMonthPlayerInsightHtml() + buildMultiLineCompareGraph
+#     for each metric (palette COMPARE_MULTI_COLORS, up to N distinct session lines)
+#   - buildMonthPlayerInsightHtml — narrative "Your month at a glance" (momentum, bat speed, coaching
+#     alerts, fatigue_detected, HEAD_LATERAL_DRIFT / STANCE_ASYMMETRIC-style flags across the month)
+#   - "← Two-session compare" (data-compare-back) restores renderSessionComparison for current A/B picks
+#
+# When extending: keep SVG geometry aligned with ReportModal line-graph conventions; escapeHtml() on all
+# dynamic labels and insight bullets.
+
+## ── COACHING-FIRST METRIC PRIORITY (player-facing UI, v6.5) ─────────────
+# Display/review priority (do not reorder without explicit approval):
+# 1) head_quality_score  — axis-aware head quality (shot-type conditioned)
+# 2) symmetry_score      — pre-shot shoulder/hip stance symmetry
+# 3) shot_score          — composite quality (head/symmetry/elbow/speed blend)
+# 4) flags               — binary coaching cues (see ML PIPELINE for codes)
+# 5) trend/fatigue       — within-session consistency
+# 6) bat_speed trend     — secondary, camera-calibration dependent
+# 7) bat_speed absolute  — secondary with caveat
+# 8) classifier conf %   — NOT player-facing coaching metric
+#
+# Supplementary per-shot diagnostics (same naming everywhere in dashboard):
+# head_lateral_ratio, head_vertical_ratio, head_frames_used, head_flag,
+# elbow_collapse, elbow_delta, elbow_behind_pad (sweep), stance_flag, elbow_flag
+
+## ── CRICKET TERMINOLOGY MAP (UI copy standard) ───────────────────────────
+# v6.5: Core metric *identifiers* in the dashboard match the API/schema literally:
+#   head_quality_score, symmetry_score (not marketing aliases).
+# Use these narrative labels where they fit (headers, coaching copy):
+# - "Session Summary" (practice)  → "Net Session Report"
+# - "Session Summary" (match play) → "Innings Summary"
+# - "Best Shot"   → "Signature Shot"
+# - "Worst Shot"  → "Work-On Shot"
+# - "Shot Distribution" → "Wagon Wheel Coverage"
+# - "Shot Score"   → "Shot Execution Rating" (field name remains shot_score)
+# - "Needs Work"   → "Needs Attention"
+
+## ── COACHING NOTE FORMAT (mandatory tone) ────────────────────────────────
+# Session coaching_alerts from run_session_analysis() include:
+#   severity, metric, flag, shot_type, message, player_cue, drill
+# (Legacy alerts may still have "action" instead of player_cue/drill.)
+#
+# Every player-facing coaching cue should follow:
+# 1) What happened
+# 2) Which delivery (or session segment)
+# 3) Why it matters
+# 4) Drill to fix
+#
+# Keep voice coach-like, not sensor dump style. Prefer cricket terms:
+# dominant hand, trigger movement, crease position, hard hands / soft hands,
+# wagon wheel, scoring arc, press and drive, hard length area.
+
+## ── METRIC SCHEMA (v6.5) ───────────────────────────────────────────────────
+# run_session_analysis() returns (footwork_summary removed in v6.5):
+# - best_shot, worst_shot, coaching_alerts
+# - session_summary (authoritative block):
+#   {
+#     shots_confirmed, shots_total_detected,
+#     avg_bat_speed_kmh, avg_head_quality_score, avg_symmetry_score, avg_shot_score,
+#     fatigue_detected,
+#     trend: {
+#       first_half_speed, second_half_speed,
+#       first_half_head_quality_score, second_half_head_quality_score,
+#       first_half_symmetry_score, second_half_symmetry_score
+#     },
+#     flags_summary: {
+#       HEAD_LATERAL_DRIFT_count, HEAD_VERTICAL_DRIFT_count, HEAD_DUCKING_PULL_count,
+#       STANCE_ASYMMETRIC_count,
+#       ELBOW_COLLAPSE_count (includes ELBOW_COLLAPSE_PULL),
+#       ELBOW_REACHING_count (includes ELBOW_REACHING_FLICK),
+#       ELBOW_BEHIND_PAD_count
+#     },
+#     by_shot_type: { per label: count, avg_conf, peak_swing_speed, head_quality_score,
+#                     symmetry_score, shot_score aggregates, elbow_breakdown, head_flag_breakdown }
+#   }
+# - Legacy sessions may still have avg_head_stability / head_stability in DB; v6.5 UI reads
+#   v6.5 keys only — re-run pipeline to refresh stored analysis.
+
+## ── ARCHITECTURE RULES ──────────────────────────────────────────
+
+### Two separate servers run in parallel:
+# 1. FastAPI (Python) — port 8000
+#    uvicorn backend.main:app --reload --port 8000
+#    Handles: WebSocket /ws, POST /upload, GET /assets/*
+#
+# 2. Express (Node) — port 8080
+#    node backend/server.js
+#    Handles: REST API /process-session, /health
+
+### Frontend connects to:
+# - ws://localhost:8000/ws         (WebSocket, real-time pipeline)
+# - http://localhost:8000/upload   (multipart video upload)
+# - http://localhost:8000/assets/  (serve analysed_out.mp4)
+# - http://localhost:8080/         (REST for session management)
+# - Supabase directly via JS client (auth, DB reads, storage upload)
+
+## ── BACKEND RULES (Node/Express) ───────────────────────────────
+- Routes live in /backend/routes/, one file per resource
+- Services in /backend/services/ are pure functions: take input, return output
+- All route handlers validate input before calling services
+- All responses must follow: { success: bool, data: any, error: string|null }
+- Use async/await everywhere — no .then() chains
+- Catch all errors with try/catch, log with context (route name + operation)
+- Never log secrets or full video paths in production logs
+- CORS is already configured in server.js — don't add it again per-route
+- Environment variables are read only via process.env.* from .env
+- Never hardcode Supabase URL, keys, or ports
+
+## ── BACKEND RULES (Python/FastAPI) ─────────────────────────────
+- main.py owns the FastAPI app, /ws WebSocket, and /upload endpoint
+- analyse_session.py is the pipeline — do not restructure its top-level flow
+- run_pipeline_ws_sync() is the WebSocket entry point — preserve its signature
+- WebSocket messages must always include "type" field (stage/progress/shot/
+  complete/analysis/error/warning/onsets_found/session)
+- New pipeline stages must emit { type: "stage", stage: str, message: str }
+- All pip installs must use --break-system-packages
+- Keep requirements.txt updated when adding Python dependencies
+- Python subprocess calls from Node use services/yoloRunner.js
+
+## ── ML PIPELINE RULES ───────────────────────────────────────────
+### Shot classification + biomech output shape (DO NOT CHANGE FIELD NAMES):
+# WebSocket type "shot" and replay.shots[] use the same core fields:
+# {
+#   shot_num, label, conf, confirmed, timestamp, peak_frame, onset_score,
+#   peak_swing_speed,   ← km/h (calibrated)
+#   head_quality_score, head_lateral_ratio, head_vertical_ratio, head_frames_used, head_flag,
+#   symmetry_score, avg_shoulder_tilt, avg_hip_tilt, stance_flag,
+#   elbow_collapse, elbow_delta, setup_elbow_ratio, contact_elbow_ratio,
+#   elbow_behind_pad, elbow_flag,
+#   shot_score, shot_quality,
+#   flags,              ← subset of: HEAD_LATERAL_DRIFT, HEAD_VERTICAL_DRIFT, HEAD_DUCKING_PULL,
+#                         STANCE_ASYMMETRIC, ELBOW_COLLAPSE, ELBOW_COLLAPSE_PULL,
+#                         ELBOW_REACHING, ELBOW_REACHING_FLICK, ELBOW_BEHIND_PAD
+#   probs               ← { cover, flick, pull, straight, sweep }
+# }
+# Removed in v6.5: footwork, footwork_conf, head_stability, stability_score,
+#   legacy flags HEAD_MOVING, UNSTABLE, FOOTWORK_UNCLEAR
+
+### Speed calibration constants (tune, never delete):
+# SHOULDER_WIDTH_M    = 0.45   (pixel ruler baseline)
+# BAT_TIP_MULTIPLIER  = 1.35   (wrist → tip lever correction)
+# SPEED_SANITY_CAP_KMH = 140.0
+# POWER_SCORE_CEILING_KMH = 140.0
+# SHOULDER_FALLBACK_PX = 60.0
+# MIN_SHOULDER_PX, MIN_HEAD_FRAMES — see analyse_session.py CONFIG
+
+### Head rules (v6.5 — shot-type-conditioned head quality):
+# HEAD_RULES: per-label (lateral_weight, vertical_weight, vertical_free_ratio)
+# HEAD_RULES_DEFAULT — fallback for labels not in HEAD_RULES (e.g. unclear)
+
+### Shot classes (fixed, model was trained on these):
+# SHOT_CLASSES = ['cover', 'flick', 'pull', 'straight', 'sweep']
+
+### COCO keypoint indices — use the named constants, not raw numbers:
+# KP_NOSE=0, KP_LS=5, KP_RS=6, KP_LE=7, KP_RE=8,
+# KP_LW=9, KP_RW=10, KP_LH=11, KP_RH=12 (etc.)
+
+### If adding a new biomechanics metric:
+# 1. Add it to extract_biomechanics() return dict
+# 2. Add it to run_session_analysis() session_summary (or nested trend/flags_summary)
+# 3. Emit it in the shot WebSocket message in run_pipeline_ws_sync()
+# 4. Update renderBiomechCard() in App.js to display it
+# 5. Update buildShotCard() in ReportModal.js
+
+## ── FRONTEND RULES ───────────────────────────────────────────────
+- Vanilla JS only — no React, no Vue, no build tools
+- All styles in style.css — no runtime style injection except
+  ReportModal.js (which injects its own scoped #rp-styles once)
+- WagonWheel and ReportModal are IIFEs — do not convert to modules
+- State lives in the global `state` object in App.js:
+  shotLog, shotStats, zoneCounts, currentHand, sessionAnalysis,
+  completePayload, currentUser, activeSessionId, sessionsCache
+- Never fetch data directly inside event handlers — call named async functions
+- All DOM queries use getElementById / querySelector — no jQuery
+- Supabase client is `supabaseClient` (NOT `supabase` — that's the UMD lib)
+- Auth state always routed through updateAuthUi() after login/logout
+- Session cards rendered via renderSessions(items) — never build card HTML inline
+
+### WebSocket message handling (handleMessage switch):
+# - 'stage'        → onStage(msg)
+# - 'progress'     → onProgress(msg)
+# - 'shot'         → onShotReceived(msg)
+# - 'complete'     → onComplete(msg)
+# - 'analysis'     → state.sessionAnalysis = msg.analysis
+# - 'error'        → onError(msg)
+# Never add blocking operations inside handleMessage
+
+### Wagon Wheel API (wagonWheel.js public methods):
+# WagonWheel.init(canvasEl)        ← call once on init
+# WagonWheel.drawSpoke(shotType, shotScore, headQualityScore, batSpeed, onDone)
+#   - 3rd arg is head_quality_score (0–100) for opacity (min 0.25)
+#   - tooltip labels it head_quality_score
+# WagonWheel.clearAll()            ← resets canvas + state
+# WagonWheel.setHand('left'|'right')       ← flips angle configs
+# WagonWheel.getSpokeCount()       ← returns number of drawn spokes
+
+### Shot types + colors (canonical — used in App.js, wagonWheel, ReportModal):
+# cover    → #06B6D4   (cyan)
+# straight → #10B981   (green)
+# pull     → #F97316   (orange)
+# flick    → #A855F7   (purple)
+# sweep    → #EAB308   (yellow)
+
+## ── DATABASE RULES ──────────────────────────────────────────────
+### sessions table columns:
+# id uuid, user_id uuid, video_url text, status text,
+# results jsonb, created_at timestamptz, file_hash text
+
+### profiles table columns (auth + coach dashboard):
+# id uuid (PK, references auth.users.id on delete cascade),
+# email text unique, full_name text, age int, gender text, role text, created_at timestamptz
+# role values: 'player' | 'coach'
+# gender values: 'male' | 'female' | 'other' | 'prefer_not_to_say'
+
+### results jsonb shape (DO NOT CHANGE):
+# {
+#   analysis: { ...run_session_analysis() output },
+#   replay: {
+#     complete: { type, total_shots, confirmed, unclear, output_video,
+#                 handedness, stance_conf, shot_counts, avg_conf,
+#                 total_frames, fps, speed_unit },
+#     shots: [ ...confirmed shot log — v6.5 fields (head_quality_score, symmetry_score, …) ]
+#   },
+#   file_fingerprint: string (SHA-256 hex)
+# }
+
+### Status flow: uploaded → processing → completed | failed
+
+### RLS is enabled — always query with the Supabase JS client
+### (which automatically sends the user's JWT). Never bypass RLS
+### by using the service-role key from the frontend.
+
+### Coach RLS rule (critical):
+# - profiles SELECT policy MUST NOT self-query profiles directly via EXISTS in policy body
+#   because it can trigger "infinite recursion detected in policy for relation profiles"
+# - Use helper function public.is_coach(auth.uid()) in policies instead.
+# - sessions SELECT policy also uses public.is_coach(auth.uid()) to grant coach global read.
+
+### Before any schema change:
+# 1. Write the ALTER TABLE / CREATE INDEX SQL
+# 2. Show it to the user and wait for approval
+# 3. Add it to supabase_schema.sql after running
+
+## ── AUTHENTICATION RULES ────────────────────────────────────────
+- Auth is Supabase email+password (supabase.auth.signInWithPassword)
+- supabaseClient is initialised in bootstrapSupabase() from /api/public-config
+- Login flow: signInWithPassword → getUser → resolveProfileForUser() → state.currentUser/state.currentProfile/state.currentRole
+- Route by role after login:
+  - role='player' → player dashboard + fetchUserSessions()
+  - role='coach' → coach dashboard + fetchCoachDashboard()
+- Logout flow: signOut → state.currentUser = null → updateAuthUi() →
+  renderSessions([])
+- authGate div is hidden when logged in, shown when logged out
+- profileModal shows user email, id, created_at
+- Never store passwords, tokens, or keys in localStorage
+- Signup fields:
+  - Login mode: email + password only
+  - Signup mode: full_name + age + gender + email + password
+
+## ── KNOWN ISSUES TO FIX ─────────────────────────────────────────
+
+### 1. Login Page
+# STATUS: fixed
+# - alert() auth fallbacks removed for login/signup path.
+# - Errors/success now use #gateMessage.
+
+### 2. Session Comparison View — fixed (see SESSION COMPARISON MODAL)
+# Prior issues (single-session compare, empty states) are handled in refreshCompareSessionOptions()
+# and renderSessionComparison(). Monthly overlay and insight copy are documented there.
+
+### 3. Coach dashboard empty with valid sessions
+# Root cause: missing player rows in profiles table for legacy users.
+# Fix: backfill profiles from auth.users and/or sessions user_id set.
+
+## ── ADDING NEW FEATURES CHECKLIST ──────────────────────────────
+# When asked to add a new feature, always follow this order:
+# 1. Does it need a new DB column? → write + show migration SQL first
+# 2. Does it need a new API endpoint?
+#    → add route in /backend/routes/
+#    → add service function in /backend/services/
+# 3. Does it need a new WebSocket message type?
+#    → add to handleMessage() switch in App.js
+#    → emit in run_pipeline_ws_sync() in analyse_session.py
+# 4. Does it need new UI?
+#    → add to index.html (structure)
+#    → add styles to style.css
+#    → wire up in App.js init()
+# 5. Update readme.md and requirements.txt / package.json as needed
+
+## ── DEPENDENCY RULES ────────────────────────────────────────────
+### Node (backend/package.json already has):
+# express, cors, dotenv, body-parser, ws, @supabase/supabase-js,
+# multer (check before adding for file uploads)
+#
+### Python (requirements.txt must include):
+# ultralytics, torch, torchvision, opencv-python-headless,
+# numpy, fastapi, uvicorn, python-multipart, imageio-ffmpeg
+#
+### Frontend (loaded via CDN in index.html):
+# @supabase/supabase-js UMD bundle — referenced as window.supabase
+# No other frontend frameworks or build tools
+
+## ── CODE STYLE ──────────────────────────────────────────────────
+### JavaScript:
+# - const/let only — never var
+# - async/await — never .then()
+# - Arrow functions for callbacks, named functions for top-level
+# - Descriptive names: shotData not data, sessionId not id
+# - Template literals for HTML string building
+# - escapeHtml() for any user-supplied string rendered as innerHTML
+
+### Python:
+# - Type hints on new functions
+# - f-strings for formatting
+# - ws_emit() for all WebSocket messages — never await ws.send_json() directly
+# - All file paths via pathlib.Path — never raw string concatenation
+# - No bare except: clauses — always catch specific exceptions
+
+## ── ENVIRONMENT VARIABLES (backend/.env) ───────────────────────
+# SUPABASE_URL=          ← Supabase project URL
+# SUPABASE_ANON_KEY=     ← public anon key (safe for frontend)
+# SUPABASE_SERVICE_ROLE_KEY=  ← preferred service role key (backend ONLY)
+# SUPABASE_SERVICE_KEY=       ← legacy alias still supported in backend/services/supabaseAdmin.js
+# PORT=8080              ← Express port
+# (FastAPI always runs on 8000 via uvicorn command)
+
+## ── TESTING GUIDANCE ────────────────────────────────────────────
+# Before considering any backend change done:
+# 1. Run: curl http://localhost:8080/health → expect { ok: true }
+# 2. Confirm WebSocket connects (check ws-dot turns green in UI)
+# 3. Upload a test video and verify stage messages stream in overlay
+# 4. Confirm Supabase session row created with status='processing'
+# 5. After pipeline, confirm status='completed' and results jsonb populated
+
+## ── WHAT CURSOR SHOULD ALWAYS DO ────────────────────────────────
+# ✓ Read this file before making any change
+# ✓ Preserve existing function signatures unless explicitly told to change them
+# ✓ Keep all speed values in km/h — never revert to px/s
+# ✓ Use escapeHtml() for any user data rendered as innerHTML
+# ✓ Run both servers (port 8000 FastAPI + port 8080 Express) mentally
+#   when tracing a feature end-to-end
+# ✓ When adding UI, check if the element ID already exists in index.html
+# ✓ Show schema migrations before applying them
+
+## ── WHAT CURSOR MUST NEVER DO ───────────────────────────────────
+# ✗ Change SHOT_CLASSES order or values (model is trained on this order)
+# ✗ Move or rename model weight files
+# ✗ Add React, Vue, Svelte, Webpack, Vite, or any build tool
+# ✗ Use localStorage for auth tokens (Supabase handles this internally)
+# ✗ Add alert() calls — use #gateMessage or a toast system
+# ✗ Bypass RLS by querying with service-role key from the browser
+# ✗ Hard-code localhost URLs in frontend — use relative paths or config
+# ✗ Modify the WS message field names that the frontend switch-cases on
+# ✗ Rename the `results` jsonb structure without migrating all readers
+# ✗ Re-introduce classifier confidence % into player-facing shot cards/reports

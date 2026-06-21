@@ -1,0 +1,48 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Generated media/output files
+*.mp4
+*.avi
+*.mov
+uploads/
+assets/analysed_*.mp4
+assets/analysed_out.mp4
+
+# Temporary/report build artifacts
+*.log
+_pptx_extract/
+scripts/ppt_figures/
+scripts/build_major_project_ppt.py
+project_report/
+project_report/**/*.aux
+project_report/**/*.bbl
+project_report/**/*.bcf
+project_report/**/*.blg
+project_report/**/*.lof
+project_report/**/*.lot
+project_report/**/*.out
+project_report/**/*.run.xml
+project_report/**/*.toc
+
+# Keep submission focused (do not commit generated presentation/docs exports)
+*.pptx
+*.pdf
+
+# IDE / OS files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Environment and local config
+.env
+backend/.env
+config.js
+
+# Jupyter (if any)
+.ipynb_checkpoints/
+
+# Data files (optional - keep only small demo JSON)
+*.csv

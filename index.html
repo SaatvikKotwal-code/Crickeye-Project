@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrickEye Pro — AI Cricket Analytics</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div id="authGate" class="auth-gate">
+    <div class="auth-gate-card">
+      <div class="auth-gate-head">
+        <h2 id="gateTitle">CrickEye Login</h2>
+        <p id="gateSubtitle">Login to continue your batting analytics.</p>
+      </div>
+      <div class="auth-gate-form">
+        <div id="signupFields" class="auth-signup-fields" hidden>
+          <input type="text" id="gateFullName" placeholder="Full name" autocomplete="name" />
+          <div class="auth-grid-2">
+            <input type="number" id="gateAge" placeholder="Age" min="8" max="100" />
+            <select id="gateGender">
+              <option value="">Gender</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+              <option value="other">Other</option>
+              <option value="prefer_not_to_say">Prefer not to say</option>
+            </select>
+          </div>
+        </div>
+        <input type="email" id="gateEmail" placeholder="Email" autocomplete="email" />
+        <input type="password" id="gatePassword" placeholder="Password" autocomplete="current-password" />
+      </div>
+      <div class="auth-gate-actions">
+        <button type="button" id="gatePrimaryBtn" class="auth-btn auth-btn--primary">Login</button>
+        <button type="button" id="gateSwitchMode" class="auth-btn auth-btn--ghost">Need an account? Sign up</button>
+      </div>
+      <div id="gateMessage" class="auth-gate-msg"></div>
+    </div>
+  </div>
+
+  <!-- ───────────────── TOP HEADER ───────────────── -->
+  <header class="top-header">
+    <div class="header-left">
+      <div class="logo-mark">
+        <svg width="34" height="34" viewBox="0 0 32 32" fill="none">
+          <circle cx="16" cy="16" r="14" stroke="#06B6D4" stroke-width="1.5"/>
+          <path d="M8 16 Q16 6 24 16 Q16 26 8 16Z" fill="#06B6D4" opacity="0.2" stroke="#06B6D4" stroke-width="1"/>
+          <circle cx="16" cy="16" r="2.5" fill="#06B6D4"/>
+        </svg>
+      </div>
+      <div class="header-title-block">
+        <h1 class="header-title">CrickEye<span class="accent">Pro</span></h1>
+        <span class="header-sub">AI Batting Analytics Engine</span>
+      </div>
+    </div>
+
+    <div class="verdict-pill">
+      <span class="verdict-icon">⚡</span>
+      <span class="verdict-text">Awaiting analysis…</span>
+    </div>
+
+    <div class="verdict-pill verdict-pill--orange">
+      <span class="verdict-icon">🏏</span>
+      <span class="verdict-text" id="batsmanLabel">AWAITING ANALYSIS</span>
+    </div>
+
+    <div class="header-right">
+      <div class="status-badge">
+        <span class="status-dot"></span>
+        <span class="status-label">Online &amp; Tracking</span>
+      </div>
+      <div class="session-info">
+        <span class="session-label">Session</span>
+        <span class="session-value" id="sessionTime">00:00</span>
+      </div>
+      <div class="header-profile-wrap">
+        <p id="headerAuthHint" class="header-auth-hint" hidden>Configure Supabase in <code>backend/.env</code></p>
+        <button type="button" class="header-profile-btn" id="headerProfileBtn" hidden aria-haspopup="dialog" aria-controls="profileModal">
+          <span class="header-profile-avatar" id="headerProfileAvatar">?</span>
+          <span class="header-profile-text">
+            <span class="header-profile-label">Account</span>
+            <span class="header-profile-email" id="headerProfileEmail"></span>
+          </span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Account / profile (logged-in user) -->
+  <div id="profileModal" class="ce-modal" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle" hidden>
+    <div class="ce-modal-backdrop" data-close-modal="profileModal"></div>
+    <div class="ce-modal-dialog ce-modal-dialog--profile">
+      <button type="button" class="ce-modal-close" data-close-modal="profileModal" aria-label="Close">&times;</button>
+      <h2 id="profileModalTitle" class="ce-modal-title">Your profile</h2>
+      <p class="ce-modal-lead">Signed in to CrickEye Pro. Sessions and uploads are tied to this account.</p>
+      <dl class="profile-detail-list">
+        <div class="profile-detail-row">
+          <dt>Email</dt>
+          <dd id="profileModalEmail">—</dd>
+        </div>
+        <div class="profile-detail-row">
+          <dt>User ID</dt>
+          <dd><code id="profileModalUserId" class="profile-code">—</code></dd>
+        </div>
+        <div class="profile-detail-row">
+          <dt>Member since</dt>
+          <dd id="profileModalCreated">—</dd>
+        </div>
+      </dl>
+      <p class="ce-modal-footnote">To change your password, use the reset link from the login screen or your Supabase project settings.</p>
+      <div class="ce-modal-actions">
+        <button type="button" class="ce-btn ce-btn--ghost" data-close-modal="profileModal">Close</button>
+        <button type="button" class="ce-btn ce-btn--danger" id="profileLogoutBtn">Log out</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Saved session details (from My Sessions) -->
+  <div id="sessionDetailModal" class="ce-modal" role="dialog" aria-modal="true" aria-labelledby="sessionDetailTitle" hidden>
+    <div class="ce-modal-backdrop" data-close-modal="sessionDetailModal"></div>
+    <div class="ce-modal-dialog ce-modal-dialog--session">
+      <button type="button" class="ce-modal-close" data-close-modal="sessionDetailModal" aria-label="Close">&times;</button>
+      <h2 id="sessionDetailTitle" class="ce-modal-title">Session details</h2>
+      <div id="sessionDetailBody" class="session-detail-body"></div>
+      <div class="ce-modal-actions">
+        <button type="button" class="ce-btn ce-btn--ghost" data-close-modal="sessionDetailModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Session-to-session comparison -->
+  <!-- Live dashboard: section detail popups (AI / length / deliveries / zones) -->
+  <div id="playCardDetailModal" class="ce-modal" role="dialog" aria-modal="true" aria-labelledby="playCardDetailTitle" hidden>
+    <div class="ce-modal-backdrop" data-close-modal="playCardDetailModal"></div>
+    <div class="ce-modal-dialog ce-modal-dialog--playcard-detail">
+      <button type="button" class="ce-modal-close" data-close-modal="playCardDetailModal" aria-label="Close">&times;</button>
+      <h2 id="playCardDetailTitle" class="ce-modal-title">Details</h2>
+      <div id="playCardDetailBody" class="playcard-detail-body"></div>
+      <div class="ce-modal-actions">
+        <button type="button" class="ce-btn ce-btn--ghost" data-close-modal="playCardDetailModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sessionCompareModal" class="ce-modal ce-modal--compare" role="dialog" aria-modal="true" aria-labelledby="sessionCompareTitle" hidden>
+    <div class="ce-modal-backdrop" data-close-modal="sessionCompareModal"></div>
+    <div class="ce-modal-dialog ce-modal-dialog--compare">
+      <button type="button" class="ce-modal-close" data-close-modal="sessionCompareModal" aria-label="Close">&times;</button>
+      <h2 id="sessionCompareTitle" class="ce-modal-title">Session Comparison</h2>
+      <p id="sessionCompareLead" class="ce-modal-lead">Pick two completed sessions to compare, or overlay every completed session from this calendar month on the same charts.</p>
+      <div class="compare-picker-grid">
+        <label class="compare-picker-field">
+          <span>Session 1 (baseline)</span>
+          <select id="compareSessionA"></select>
+        </label>
+        <label class="compare-picker-field">
+          <span>Session 2 (latest)</span>
+          <select id="compareSessionB"></select>
+        </label>
+      </div>
+      <div class="compare-month-row">
+        <button type="button" id="compareThisMonthBtn" class="compare-month-all-btn" disabled>
+          This month · all sessions
+        </button>
+      </div>
+      <div id="sessionCompareBody" class="session-compare-body">
+        <p class="session-item-empty">Select two completed sessions to compare.</p>
+      </div>
+      <div class="ce-modal-actions">
+        <button type="button" class="ce-btn ce-btn--ghost" data-close-modal="sessionCompareModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- After cloud reset: browser + local dev cleanup tips -->
+  <div id="resetEverythingModal" class="ce-modal" role="dialog" aria-modal="true" aria-labelledby="resetEverythingTitle" hidden>
+    <div class="ce-modal-backdrop" data-close-modal="resetEverythingModal"></div>
+    <div class="ce-modal-dialog ce-modal-dialog--session">
+      <button type="button" class="ce-modal-close" data-close-modal="resetEverythingModal" aria-label="Close">&times;</button>
+      <h2 id="resetEverythingTitle" class="ce-modal-title">Reset complete</h2>
+      <div id="resetEverythingBody" class="session-detail-body reset-everything-body">
+        <p id="resetEverythingLead" class="ce-modal-lead"></p>
+        <p class="reset-everything-subtitle"><strong>Optional — clear this site in your browser</strong> (logs you out; does not delete cloud data by itself):</p>
+        <ul class="reset-everything-steps">
+          <li>Chrome / Edge: <kbd>F12</kbd> → <strong>Application</strong> → <strong>Storage</strong> → <strong>Clear site data</strong> for <span id="resetEverythingOrigin" class="reset-everything-mono"></span></li>
+          <li>Or: browser Settings → Privacy → clear <strong>cookies / site data</strong> for this origin.</li>
+        </ul>
+        <p class="reset-everything-subtitle"><strong>On this PC (optional)</strong> — last-run artifacts only; next full analysis overwrites them:</p>
+        <ul class="reset-everything-steps">
+          <li>Project folder: <code class="reset-everything-mono">uploads/</code>, <code class="reset-everything-mono">data/session_report.json</code>, <code class="reset-everything-mono">assets/analysed_out.mp4</code></li>
+        </ul>
+        <p class="reset-everything-footnote">Uploaded videos in Supabase Storage are not removed by this button — delete those from the Supabase dashboard if you need to free space.</p>
+      </div>
+      <div class="ce-modal-actions">
+        <button type="button" class="ce-btn ce-btn--ghost" id="resetEverythingLogoutBtn" title="Sign out of CrickEye on this browser">Log out now</button>
+        <button type="button" class="ce-btn ce-btn--ghost" data-close-modal="resetEverythingModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <section id="coachDashboard" class="coach-dashboard" hidden>
+    <div class="coach-dashboard-head">
+      <div>
+        <h2>Coach Control Panel</h2>
+        <p>Track all registered players and their session performance.</p>
+      </div>
+      <button type="button" class="ce-btn ce-btn--danger" id="coachLogoutBtn">Log out</button>
+    </div>
+    <div id="coachStatsRow" class="coach-stats-row"></div>
+    <div id="coachDashboardToolbar" class="coach-dashboard-toolbar" hidden></div>
+    <div id="coachPlayersList" class="coach-players-container">
+      <div class="session-item-empty">No player profiles found yet.</div>
+    </div>
+  </section>
+
+  <div id="playerAppShell">
+  <!-- Player-only analysis (live feed, pitch map, wagon wheel, ball analytics, biomechanics). Hidden for coach role via App.js + body class. -->
+  <div id="playerAnalysisOnly" class="player-analysis-only">
+  <!-- ───────────────── MAIN STACK (video → wagon wheel) ───────────────── -->
+  <main class="main-grid player-dashboard-main">
+
+    <!-- ══════════ LIVE FEED + PLAYCARD — side by side ══════════ -->
+    <div class="live-feed-row">
+
+      <!-- LEFT: Video sub-panel -->
+      <section class="panel live-feed-panel" aria-label="Live video feed">
+        <div class="panel-header">
+          <div class="panel-label-group">
+            <span class="live-dot"></span>
+            <span class="panel-label">Live Feed</span>
+          </div>
+          <div class="panel-controls">
+            <span class="ctrl-btn" id="btnSpeed">1×</span>
+            <span class="ctrl-btn" id="btnLoop">↺ Loop</span>
+          </div>
+        </div>
+
+        <div class="video-wrapper">
+          <video id="mainVideo" class="main-video" playsinline></video>
+          <canvas id="ballOverlayCanvas" class="ball-overlay-canvas" aria-hidden="true"></canvas>
+          <div class="video-hud">
+            <div class="hud-corner hud-tl">
+              <span class="rec-dot"></span> LIVE
+            </div>
+            <div class="hud-corner hud-tr" id="hudTime">00:00</div>
+            <div class="hud-corner hud-bl">SHOT: <span id="hudShot">—</span></div>
+            <div class="hud-corner hud-br" id="hudFrame">FRAME 0</div>
+          </div>
+        </div>
+
+        <!-- Shot timeline -->
+        <div class="timeline-section">
+          <div class="timeline-label">Shot Timeline</div>
+          <div class="timeline-track" id="timelineTrack"></div>
+          <div class="timeline-bar">
+            <div class="timeline-progress" id="timelineProgress"></div>
+          </div>
+        </div>
+
+        <!-- Current shot display -->
+        <div class="current-shot-display">
+          <div class="shot-badge" id="currentShotBadge">
+            <span class="shot-number">SHOT <span id="shotIndex">—</span></span>
+            <span class="shot-name" id="shotName">AWAITING</span>
+            <span class="shot-time" id="shotTime">—</span>
+          </div>
+          <div class="shot-color-bar" id="shotColorBar"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT: PlayCard / Score panel -->
+      <aside class="playcard-panel" aria-label="Session score panel">
+        <!-- Panel header — always visible, outside the scrollable card -->
+        <div class="playcard-panel-header">
+          <div class="playcard-panel-title-group">
+            <span class="playcard-panel-title">Session Score</span>
+          </div>
+        </div>
+
+        <!-- Card body: placeholder and score view share the same slot -->
+        <div id="playCardMount" class="playcard playcard--inactive">
+          <div id="playCardCompileBar" class="playcard-compile-bar" hidden aria-hidden="true">
+            <div class="playcard-compile-bar-track">
+              <div class="playcard-compile-bar-fill" id="playCardCompileBarFill"></div>
+            </div>
+          </div>
+          <div class="playcard-body">
+            <div id="playCardPlaceholder" class="playcard-placeholder">
+              <div class="playcard-placeholder-icon">📊</div>
+              <p class="playcard-placeholder-title">Awaiting Analysis</p>
+              <p class="playcard-placeholder-text">Watch the full video — your session score, shot highlights, and coaching breakdown appear here when playback finishes.</p>
+            </div>
+            <div id="playCardInner" class="playcard-inner" hidden></div>
+          </div>
+        </div>
+      </aside>
+
+    </div>
+
+    <!-- ══════════ PITCH MAP (L) + WAGON WHEEL (R) — two columns; Ball Analytics cards stay below ══════════ -->
+    <div class="analytics-split-row">
+      <div class="analytics-split-row__col analytics-split-row__pitch" id="analysisPitchColumn">
+        <div class="ball-pitch-card">
+          <div class="ball-pitch-title">Pitch map · length zones from striker</div>
+          <div class="ball-pitch-canvas-wrap">
+            <div id="pitchMapReactRoot" hidden></div>
+            <canvas id="pitchMapCanvas" width="280" height="360"></canvas>
+          </div>
+          <p class="ball-muted ball-pitch-note">Leg side / off side are schematic (RHB). Single-camera — lateral spread is approximate.</p>
+        </div>
+      </div>
+      <div class="analytics-split-row__col analytics-split-row__wagon">
+        <section class="panel panel--wagon-stack">
+
+          <div class="panel-header">
+            <span class="panel-label">Wagon Wheel</span>
+            <div class="panel-controls">
+              <span class="ctrl-btn" id="btnClearWheel">Clear</span>
+            </div>
+          </div>
+
+          <div class="wagon-wheel-container">
+            <canvas id="wagonWheelCanvas"></canvas>
+          </div>
+
+          <div class="wheel-legend">
+            <div class="legend-item"><span class="legend-dot" style="background:#06B6D4"></span>Cover Drive</div>
+            <div class="legend-item"><span class="legend-dot" style="background:#10B981"></span>Straight Drive</div>
+            <div class="legend-item"><span class="legend-dot" style="background:#F97316"></span>Pull Shot</div>
+            <div class="legend-item"><span class="legend-dot" style="background:#A855F7"></span>Flick</div>
+            <div class="legend-item"><span class="legend-dot" style="background:#EAB308"></span>Sweep</div>
+          </div>
+
+          <div class="shot-distribution">
+            <div class="dist-header">Wagon Wheel Coverage</div>
+            <div class="dist-rows">
+              <div class="dist-row">
+                <div class="dist-row-top">
+                  <span class="dist-label dist-label--orange">Leg Side</span>
+                  <div class="dist-row-right">
+                    <span class="dist-count" id="dist-leg-cnt">0</span>
+                    <span class="dist-pct" id="dist-leg-pct">0%</span>
+                  </div>
+                </div>
+                <div class="dist-track">
+                  <div class="dist-bar leg" id="dist-leg-bar" style="width:0%"></div>
+                </div>
+              </div>
+              <div class="dist-row">
+                <div class="dist-row-top">
+                  <span class="dist-label dist-label--cyan">Off Side</span>
+                  <div class="dist-row-right">
+                    <span class="dist-count" id="dist-off-cnt">0</span>
+                    <span class="dist-pct" id="dist-off-pct">0%</span>
+                  </div>
+                </div>
+                <div class="dist-track">
+                  <div class="dist-bar off" id="dist-off-bar" style="width:0%"></div>
+                </div>
+              </div>
+              <div class="dist-row">
+                <div class="dist-row-top">
+                  <span class="dist-label dist-label--green">Straight</span>
+                  <div class="dist-row-right">
+                    <span class="dist-count" id="dist-str-cnt">0</span>
+                    <span class="dist-pct" id="dist-str-pct">0%</span>
+                  </div>
+                </div>
+                <div class="dist-track">
+                  <div class="dist-bar str" id="dist-str-bar" style="width:0%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="over-summary">
+            <div class="over-summary-header">Session Summary</div>
+            <div class="over-rating">
+              Rating:
+              <span id="sessionStars">
+                <span class="star">★</span>
+                <span class="star">★</span>
+                <span class="star">★</span>
+                <span class="star">★</span>
+                <span class="star">★</span>
+              </span>
+              <span class="rating-label" id="ratingLabel" style="font-family:JetBrains Mono,monospace;font-size:0.6rem;color:#94A3B8;margin-left:6px;letter-spacing:0.08em"></span>
+            </div>
+            <table class="over-table" id="overTable">
+              <thead>
+                <tr><th>Shot Type</th><th>Count</th></tr>
+              </thead>
+              <tbody id="overTableBody">
+                <tr><td>—</td><td>—</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- ───────────────── BALL ANALYTICS (YOLO track) — below wagon ───────────────── -->
+  <section class="ball-analytics-section" id="ballAnalyticsSection" hidden>
+    <div class="ball-analytics-head">
+      <div class="panel-label-group">
+        <span class="panel-label">Ball Analytics</span>
+      </div>
+      <div class="ball-analytics-toggles">
+        <label class="ball-toggle"><input type="checkbox" id="ballToggleCalib" checked /> Calib. axis</label>
+        <label class="ball-toggle"><input type="checkbox" id="ballToggleTrail" checked /> Trajectory</label>
+      </div>
+    </div>
+    <div id="ballAvgSpeedStrip" class="ball-speed-session-strip" hidden></div>
+    <div class="ball-analytics-grid">
+      <div class="ball-stats-stack">
+        <div id="ballPaceSplit" class="ball-split-card"></div>
+        <div id="ballLengthSplit" class="ball-split-card"></div>
+        <div id="ballDeliveryTable" class="ball-split-card ball-table-card"></div>
+        <div id="ballInsights" class="ball-split-card ball-insights-card"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────────────── BIOMECHANICS — full width (same horizontal gutters as dashboard) ───────────────── -->
+  <section class="biomech-section">
+    <div class="biomechanics-card">
+      <div class="biomech-section-header">
+        <div class="panel-label-group">
+          <span class="panel-label">Biomechanics</span>
+          <span class="live-chip">
+            <span class="live-chip-dot"></span>Live
+          </span>
+        </div>
+        <span class="shot-count-display">Shots: <span id="shotCount">0</span></span>
+      </div>
+      <div id="biomech-feed">
+        <div class="biomech-empty">AWAITING FIRST SHOT…</div>
+      </div>
+    </div>
+  </section>
+
+  </div>
+
+  <!-- ───────────────── BOTTOM: MY SESSIONS + COMPARE ───────────────── -->
+  <section class="bottom-section">
+    <section class="user-sessions-panel my-sessions-container">
+      <div class="panel-header">
+        <span class="panel-label">My Sessions</span>
+        <div class="sessions-panel-actions">
+          <button type="button" class="clear-sessions-btn" id="clearAllSessionsBtn" hidden title="Remove every saved session for your account">
+            Clear all
+          </button>
+          <button type="button" class="clear-sessions-btn reset-everything-btn" id="resetEverythingBtn" hidden title="Delete all cloud sessions and show browser cleanup steps">
+            Reset everything
+          </button>
+          <button type="button" class="compare-sessions-btn" id="openSessionCompareBtn" aria-haspopup="dialog" aria-controls="sessionCompareModal">
+            Compare Sessions
+          </button>
+        </div>
+      </div>
+      <div id="sessionsList" class="sessions-list">
+        <div class="session-item-empty">Login to view your sessions.</div>
+      </div>
+    </section>
+
+    <!-- Hidden stubs — keep app.js DOM refs valid without rendering anything -->
+    <div style="display:none">
+      <div id="session-report"></div>
+      <svg>
+        <circle id="ring-timing"/>
+        <circle id="ring-middling"/>
+        <circle id="ring-impact"/>
+        <circle id="ring-backlift"/>
+      </svg>
+      <div class="analysis-row">
+        <div class="analysis-card"><div class="analysis-icon"></div><div class="analysis-content"><div class="analysis-title"></div><div class="analysis-body"></div><div class="analysis-score"></div></div></div>
+        <div class="analysis-card"><div class="analysis-icon"></div><div class="analysis-content"><div class="analysis-title"></div><div class="analysis-body"></div><div class="analysis-score"></div></div></div>
+        <div class="analysis-card"><div class="analysis-icon"></div><div class="analysis-content"><div class="analysis-title"></div><div class="analysis-body"></div><div class="analysis-score"></div></div></div>
+        <div class="analysis-card"><div class="analysis-icon"></div><div class="analysis-content"><div class="analysis-title"></div><div class="analysis-body"></div><div class="analysis-score"></div></div></div>
+      </div>
+    </div>
+
+    <footer class="site-footer">
+      <span class="footer-brand">CrickEye<span class="accent">Pro</span></span>
+      <span class="footer-sep">·</span>
+      <span class="footer-sub">AI Batting Analytics Engine</span>
+      <span class="footer-sep">·</span>
+      <span class="footer-copy">© 2026</span>
+    </footer>
+
+  </section>
+  </div>
+
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="components/PitchMap.js"></script>
+  <script src="components/wagonWheel.js"></script>
+  <script src="components/ballAnalytics.js"></script>
+  <script src="components/lengthInsights.js"></script>
+  <script src="components/ReportModal.js"></script>
+  <script src="components/PlayCard.js"></script>
+  <!-- UMD build required for classic <script>; bare @2 points at CJS and breaks in the browser -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+  <script src="app.js"></script>
+
+</body>
+</html>
